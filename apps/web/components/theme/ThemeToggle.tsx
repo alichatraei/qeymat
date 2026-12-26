@@ -25,7 +25,9 @@ export default function ThemeToggle({ className = "" }: { className?: string }) 
   const [dark, setDark] = useState(false);
 
   useEffect(() => {
-    setDark(document.documentElement.classList.contains("dark"));
+    const sync = () => setDark(document.documentElement.classList.contains("dark"));
+    sync();
+    window.addEventListener(THEME_EVENT, sync);
 
     // اگر کاربر خودش انتخاب نکرده، با تنظیم سیستم همراه می‌شویم
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -41,7 +43,10 @@ export default function ThemeToggle({ className = "" }: { className?: string }) 
       setDark(event.matches);
     };
     media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
+    return () => {
+      media.removeEventListener("change", onChange);
+      window.removeEventListener(THEME_EVENT, sync);
+    };
   }, []);
 
   return (

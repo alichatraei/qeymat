@@ -4,7 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import useSWR from "swr";
-import { fa, jalali, timeAgo } from "@qeymat/shared";
+import { clock, jalali, timeAgo } from "@qeymat/shared";
+import { ArrowDownUp, Bell, Check, House, Pencil, Search, UserRound, X } from "lucide-react";
+import { applyTheme } from "@/components/theme/ThemeToggle";
+import "./mobile-market.css";
 import AssetIcon from "./AssetIcon";
 import { bentoChange, bentoPrice, directionOf } from "./marketFormat";
 import type { MarketSnapshot, RateView } from "@/lib/types";
@@ -44,7 +47,7 @@ const TABS: { id: string; label: string; mobileLabel: string; icon: React.ReactN
   {
     id: "PICKS",
     label: "منتخب من",
-    mobileLabel: "همه",
+    mobileLabel: "منتخب",
     icon: (
       <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" aria-hidden="true">
         <rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" />
@@ -130,6 +133,26 @@ function sparkPoints(values: number[] | undefined): string | null {
     .join(" ");
 }
 
+function MobileHeader({ updatedAt }: { updatedAt: string }) {
+  const [now, setNow] = useState<Date | null>(null);
+  useEffect(() => {
+    setNow(new Date());
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const fresh = now && now.getTime() - Date.parse(updatedAt) < 120000;
+  return (
+    <div className="market-clock hidden">
+      <button aria-label="تغییر حالت روشن و تیره" onClick={() => applyTheme(!document.documentElement.classList.contains("dark"))}>
+        <img src="/logo.svg" width="52" height="52" alt="قیمت" />
+      </button>
+      <div>{now && jalali(now).replace(/ [^ ]+$/, "")}<strong>{now && clock(now)}</strong></div>
+      <span data-live={!!fresh}>{fresh && "زنده · "}{now && timeAgo(updatedAt)}</span>
+      <Link href="/me" aria-label="حساب من"><UserRound size={36} fill="currentColor" /></Link>
+    </div>
+  );
+}
+
 export default function BentoMarket({ initialSnapshot }: { initialSnapshot: MarketSnapshot }) {
   const params = useSearchParams();
   const [tab, setTab] = useState("PICKS");
@@ -137,6 +160,8 @@ export default function BentoMarket({ initialSnapshot }: { initialSnapshot: Mark
   const [editing, setEditing] = useState(false);
   const [layout, setLayout] = useState<LayoutItem[]>(DEFAULT_LAYOUT);
   const [search, setSearch] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [mobile, setMobile] = useState(false);
   const [removed, setRemoved] = useState<{ item: LayoutItem; index: number } | null>(null);
   const platform = useRef<"web" | "mobile">("web");
   const loggedIn = useRef(false);
@@ -153,7 +178,15 @@ export default function BentoMarket({ initialSnapshot }: { initialSnapshot: Mark
 
   // چیدمان ذخیره‌شده: اول دستگاه، بعد سرور (برای کاربر واردشده سرور برنده است)
   useEffect(() => {
-    platform.current = window.matchMedia("(max-width: 899px)").matches ? "mobile" : "web";
+    const media = window.matchMedia("(max-width: 899px)");
+    const update = () => {
+      setMobile(media.matches);
+      if (!media.matches) setTab(current => current === "ALL" ? "PICKS" : current);
+    };
+    if (media.matches && params.get("view") !== "edit") setTab("ALL");
+    update();
+    media.addEventListener("change", update);
+    platform.current = media.matches ? "mobile" : "web";
     const local = readStored(platform.current);
     if (local?.length) setLayout(local);
     fetch("/api/me/market-layout")
@@ -166,6 +199,7 @@ export default function BentoMarket({ initialSnapshot }: { initialSnapshot: Mark
       })
       .catch(() => {});
     if (params.get("view") === "edit") setEditing(true);
+    return () => media.removeEventListener("change", update);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -202,6 +236,15 @@ export default function BentoMarket({ initialSnapshot }: { initialSnapshot: Mark
         .filter((asset) => `${asset.nameFa} ${asset.symbol} ${asset.nameEn}`.toLowerCase().includes(term))
         .slice(0, 24)
         .map((asset) => ({ asset, size: "sm" as TileSize }));
+    }
+    if (tab === "ALL") {
+      const selected = new Set(layout.map(item => item.assetId));
+      return [...layout, ...snapshot.assets.filter(a => !selected.has(a.symbol))
+        .map(a => ({ assetId: a.symbol, size: "sm" as const }))]
+        .flatMap(item => {
+          const asset = bySymbol.get(item.assetId);
+          return asset ? [{ asset, size: item.size }] : [];
+        });
     }
     if (tab === "PICKS") {
       return layout
@@ -267,7 +310,8 @@ export default function BentoMarket({ initialSnapshot }: { initialSnapshot: Mark
   const firstLg = tiles.findIndex((tile) => tile.size === "lg");
 
   return (
-    <main className="mx-auto w-full max-w-[1280px] px-4 pb-28 pt-4 min-[900px]:px-8 min-[900px]:pb-16">
+    <main className="market-home mx-auto w-full max-w-[1280px] px-4 pb-28 pt-4 min-[900px]:px-8 min-[900px]:pb-16">
+      <MobileHeader updatedAt={snapshot.updatedAt} />
       {/* گرادیان‌های مشترک اسپارک‌لاین‌ها */}
       <svg width="0" height="0" className="absolute" aria-hidden="true">
         <defs>
@@ -283,7 +327,7 @@ export default function BentoMarket({ initialSnapshot }: { initialSnapshot: Mark
       </svg>
 
       {/* ------------------------------ سرصفحه ------------------------------ */}
-      <div className="flex items-end justify-between gap-4">
+      <div className="hidden items-end justify-between gap-4 min-[900px]:flex">
         <div>
           <p className="flex items-center gap-2 text-[13px] font-medium text-sub" suppressHydrationWarning>
             <span className="h-2 w-2 rounded-full bg-green-dot shadow-[0_0_0_4px_rgb(var(--c-green-dot)/.18)]" aria-hidden="true" />
@@ -342,8 +386,10 @@ export default function BentoMarket({ initialSnapshot }: { initialSnapshot: Mark
       </div>
 
       {/* --------------------------- فیلتر دسته‌ها --------------------------- */}
-      <div className="mt-4 flex items-center justify-between gap-4 border-b-0 min-[900px]:border-b min-[900px]:border-[var(--glass-edge)]">
+      <div className="market-filters mt-4 flex items-center justify-between gap-4 border-b-0 min-[900px]:border-b min-[900px]:border-[var(--glass-edge)]">
         <div className="flex gap-1.5 overflow-x-auto pb-3 [scrollbar-width:none] min-[900px]:gap-1 min-[900px]:pb-0 [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="دسته‌ها">
+          <button className="min-[900px]:hidden" role="tab" aria-selected={tab === "ALL" && !term}
+            onClick={() => { setTab("ALL"); setSearch(""); setEditing(false); }}>همه</button>
           {TABS.map((item) => {
             const active = tab === item.id && !term;
             return (
@@ -370,7 +416,11 @@ export default function BentoMarket({ initialSnapshot }: { initialSnapshot: Mark
             );
           })}
         </div>
-        <label className="hidden h-[42px] w-[280px] shrink-0 items-center gap-2 rounded-xl glass-btn px-3.5 text-sub min-[900px]:flex">
+        <button className="min-[900px]:hidden" aria-label={editing ? "پایان ویرایش" : "ویرایش منتخب"}
+          onClick={() => { setSearch(""); setSearchOpen(false); setTab("PICKS"); setEditing(!editing); }}>
+          {editing ? <Check size={18} /> : <Pencil size={17} />}
+        </button>
+        <label className={`market-query ${searchOpen ? "flex" : "hidden"} h-[42px] w-[280px] shrink-0 items-center gap-2 rounded-xl glass-btn px-3.5 text-sub min-[900px]:flex`}>
           <svg className="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
             <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
           </svg>
@@ -418,7 +468,7 @@ export default function BentoMarket({ initialSnapshot }: { initialSnapshot: Mark
       ) : null}
 
       {/* ------------------------------- گرید ------------------------------- */}
-      {view === "list" && !editing ? (
+      {view === "list" && !editing && !mobile ? (
         <ul className="mt-4 space-y-2">
           {tiles.map(({ asset }) => {
             const direction = directionOf(asset.changePercent);
@@ -442,7 +492,7 @@ export default function BentoMarket({ initialSnapshot }: { initialSnapshot: Mark
           })}
         </ul>
       ) : (
-        <div className="mt-4 grid auto-rows-[88px] grid-flow-dense grid-cols-4 gap-2.5 min-[900px]:auto-rows-[104px] min-[900px]:grid-cols-8 min-[900px]:gap-3.5">
+        <div className="market-grid mt-4 grid auto-rows-[88px] grid-flow-dense grid-cols-4 gap-2.5 min-[900px]:auto-rows-[104px] min-[900px]:grid-cols-8 min-[900px]:gap-3.5">
           {tiles.map(({ asset, size }, index) => (
             <BentoTile
               key={asset.symbol}
@@ -462,10 +512,25 @@ export default function BentoMarket({ initialSnapshot }: { initialSnapshot: Mark
         </div>
       )}
 
-      <p className="mt-6 flex items-center justify-between gap-3 text-[12px] text-muted">
-        <span>به تومان مگر ذکر شده · تغییر نسبت به دیروز · لمس برای جزئیات</span>
-        <span dir="ltr" className="font-mono text-[11px]">qeymat.online</span>
-      </p>
+      <nav className="market-dock hidden" aria-label="ناوبری بازار">
+        <div>
+          <Link href="/" aria-current="page" onClick={() => {
+            setTab("ALL");
+            setEditing(false);
+            setSearch("");
+            setSearchOpen(false);
+            window.scrollTo(0, 0);
+          }}><House />خانه</Link>
+          <Link href="/converter"><ArrowDownUp />حساب</Link>
+          <Link href="/alerts"><Bell />خبرم کن</Link>
+        </div>
+        <button aria-label={searchOpen ? "بستن جستجو" : "جستجو"} onClick={() => {
+          setEditing(false);
+          setSearchOpen(!searchOpen);
+          if (searchOpen) setSearch("");
+          else requestAnimationFrame(() => { searchBox.current?.focus(); searchBox.current?.scrollIntoView({ block: "center" }); });
+        }}>{searchOpen ? <X /> : <Search />}</button>
+      </nav>
 
       {/* ---------------------- توست بازگردانی حذف ---------------------- */}
       {removed ? (
@@ -534,7 +599,12 @@ function BentoTile({
 
   return (
     <div
-      className={`glass-tile relative flex flex-col justify-between overflow-hidden rounded-[20px] px-3.5 py-3 transition-transform duration-[120ms] min-[900px]:rounded-[22px] min-[900px]:px-[18px] min-[900px]:py-4 ${
+      data-category={asset.category}
+      data-symbol={asset.symbol}
+      data-hero={hero && !editing}
+      data-size={size}
+      data-edit={editing}
+      className={`market-card glass-tile relative flex flex-col justify-between overflow-hidden rounded-[20px] px-3.5 py-3 transition-transform duration-[120ms] min-[900px]:rounded-[22px] min-[900px]:px-[18px] min-[900px]:py-4 ${
         size === "lg" ? "p-[18px] px-5 min-[900px]:px-7 min-[900px]:py-6" : ""
       } ${sizeClass} ${editing ? "outline-dashed outline-[1.5px] -outline-offset-[1.5px] outline-brand-mint/60" : "hover:-translate-y-0.5"}`}
     >
@@ -566,6 +636,7 @@ function BentoTile({
         </>
       )}
 
+      {hero && !editing && <Link className="market-swap hidden" href={`/converter?symbol=${asset.symbol}`} aria-label={`تبدیل ${asset.nameFa}`}><ArrowDownUp size={18} /></Link>}
       {hero ? (
         <svg className="pointer-events-none absolute end-3.5 top-3 h-14 w-14 min-[900px]:end-5 min-[900px]:top-4 min-[900px]:h-16 min-[900px]:w-16" viewBox="8 8 48 48" aria-hidden="true">
           <path d="M45.86 37.90 A17.5 17.5 0 1 0 29.39 47.99 L29.65 40.49 A10 10 0 1 1 39.06 34.73 Z" fill="var(--wm-fill,rgb(var(--c-ink)/.1))" stroke="rgb(var(--c-ink)/.25)" strokeWidth=".6" />
@@ -575,7 +646,7 @@ function BentoTile({
       ) : null}
 
       {points ? (
-        <svg className="pointer-events-none absolute inset-x-0 top-[26%] h-[44%] w-full" viewBox="0 0 200 60" preserveAspectRatio="none" aria-hidden="true">
+        <svg className="market-line pointer-events-none absolute inset-x-0 top-[26%] h-[44%] w-full" viewBox="0 0 200 60" preserveAspectRatio="none" aria-hidden="true">
           <polygon points={`${points} 200,60 0,60`} fill={`url(#spark-${up ? "up" : "down"})`} />
           <polyline
             points={points}
@@ -589,17 +660,18 @@ function BentoTile({
         </svg>
       ) : null}
 
-      <span className="relative flex items-center gap-2">
+      <span className="market-name relative flex items-center gap-2">
         <AssetIcon rate={asset} size={size === "lg" ? 40 : 28} />
         <span className={`halo min-w-0 flex-1 truncate font-bold leading-[1.3] ${size === "lg" ? "text-[18px] min-[900px]:text-[20px]" : "text-[14px] min-[900px]:text-[15px]"}`}>
           {asset.nameFa}
         </span>
       </span>
-      <span className="relative flex flex-wrap items-center justify-between gap-1.5">
+      <span className="market-value relative flex flex-wrap items-center justify-between gap-1.5">
         <span className="min-w-0">
           <span className={`halo tabular font-extrabold ${priceSize}`}>{price.num}</span>
           <span className={`ms-1 font-medium text-sub ${size === "lg" ? "text-[14px] min-[900px]:text-[16px]" : "text-[12px] min-[900px]:text-[13px]"}`}>
             {price.unit}
+            {asset.unit !== "USD" && price.unit !== "تومان" && <span className="min-[900px]:hidden"> تومان</span>}
           </span>
         </span>
         <ChangeChip direction={direction} change={asset.changePercent} large={size === "lg"} />
